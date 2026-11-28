@@ -11,16 +11,35 @@ import zoom_module as zoom
 import hs_module
 import poof_module as poof
 import fader as f
+from display import GameDisplay
+from swap_rules import creates_match
 
 timer = pg.time.Clock()
 pg.init()
-c.screen = pg.display.set_mode([c.screen_w, c.screen_h], SHOWN)
+display = GameDisplay((c.screen_w, c.screen_h))
+c.screen = display.canvas
 pg.display.set_caption("GEMFALL")
 icon_image = img.diamond_5
 icon_image.set_colorkey((255, 0, 255))
 pg.display.set_icon(icon_image)
 
+# Scale each original sprite only once, not once per gem per frame.
+_gem_cache = {}
+
+
+def gem_sprite(source):
+    if source not in _gem_cache:
+        scale = c.block_w / source.get_width()
+        if source.get_width() != c.block_w:
+            scale /= 1.05
+            sprite = pg.transform.smoothscale_by(source, scale)
+        else:
+            sprite = source
+        _gem_cache[source] = sprite.convert_alpha()
+    return _gem_cache[source]
+
 start_time = 0
+pending_swap = None
 s.game_state = s.GameState.ANIMATING
 s.play_state = s.PlayState.LOCKED
 s.menu_state = s.MenuState.MAIN
@@ -104,11 +123,7 @@ def draw_board(count, delta):
                 pg.draw.rect(c.screen, (30, 30, 30), (block_x, block_y, c.block_w, c.block_h), 3, 3, 3, 3, 3)
                 pg.draw.rect(c.screen, (50, 50, 50), (block_x, block_y, c.block_w, c.block_h), 1, 3, 3, 3, 3)
             else:
-                actual_w = c.board[by][bx].image.get_width()
-                if actual_w is not c.block_w:
-                    scaled = pg.transform.smoothscale_by(c.board[by][bx].image, c.block_w/actual_w/1.05)
-                    c.board[by][bx].image = scaled
-                c.screen.blit(c.board[by][bx].image, (block_x, block_y))
+                c.screen.blit(gem_sprite(c.board[by][bx].image), (block_x, block_y))
 
             if c.board[by][bx].active:
                 pg.draw.rect(c.screen, (count, count, count), (block_x, block_y, c.block_w, c.block_h), 5)
@@ -119,11 +134,15 @@ def draw_board(count, delta):
 
 
 def set_move_mode():
+    global pending_swap
+
+    if pending_swap is not None or an.tgem_list:
+        return False
 
     if en.player.move is not False:
         (pmx, pmy) = en.player.move
-        x = en.player.x
-        y = en.player.y
+        x = max(0, min(c.blocks[0] - 1, en.player.x))
+        y = max(0, min(c.blocks[1] - 1, en.player.y))
 
         if (x, y) == en.player.move:
             en.player.moving = False
@@ -133,14 +152,36 @@ def set_move_mode():
             if y - 1 == pmy or y + 1 == pmy or y == pmy:
                 s.play_state = s.PlayState.LOCKED
                 s.game_state = s.GameState.ANIMATING
-                an.tgem_list.append(an.Tgem(spos=(y, x), epos=(pmy, pmx), stype=1))
+                source, target = (y, x), (pmy, pmx)
+                valid = creates_match(combo.clone_with_type(c.board), source, target, c.types)
+                pending_swap = (an.Tgem(spos=source, epos=target, stype=1), valid, False)
                 en.player.move = False
                 en.player.moving = False
                 return False
+        en.player.move = False
         en.player.moving = False
-        return True
+        return False
     else:
         return True
+
+
+def process_player_swap():
+    """Keep the board locked until the forward or reverse swap finishes."""
+    global pending_swap
+    animation, valid, reversing = pending_swap
+    animation.update()
+    if animation.tgem1 is not None or animation.tgem2 is not None:
+        return
+    if not valid and not reversing:
+        pending_swap = (an.Tgem(spos=animation.spos, epos=animation.epos, stype=1),
+                        False, True)
+        return
+    pending_swap = None
+    s.play_state = s.PlayState.MOVING
+    if valid:
+        check_board()
+    if an.tgem_list:
+        s.play_state = s.PlayState.LOCKED
 
 
 def check_for_dead():
@@ -236,8 +277,9 @@ def view_hs_input():
 
 def new_game():
 
-    global start_time
+    global start_time, pending_swap
 
+    pending_swap = None
     hs_module.finished_typing = False
     hs_module.typing_name = False
     start_time = pg.time.get_ticks()
@@ -246,19 +288,29 @@ def new_game():
     s.play_state = s.PlayState.LOCKED
     s.end_state = s.EndState.NORMAL
 
-    # populate board
+    # Discard all state from the previous round, including unfinished effects.
+    zoom.zoomers.clear()
+    zoom.zoomed = False
+    f.faders.clear()
+    poof.spriteGroup.empty()
+    poof.particles.clear()
+    hs_module.new_score = None
+    hs_module.input_text = ""
 
-    if len(c.board) < 1:
-        for ay in range(0, c.blocks[1]):
-            line = []
-            for ax in range(0, c.blocks[0]):
-                line.append(Gem(int(ax * c.block_w), int(ay * c.block_h), random.randint(0, c.types - 1)))
-            c.board.append(line)
-    else:
-        for line in c.board:
-            for item in line:
-                item.alive = False
-                item.t = 1000 + random.randint(1, 1000)
+    # Populate a fresh board without pre-existing matches.
+    c.board.clear()
+    for ay in range(c.blocks[1]):
+        line = []
+        for ax in range(c.blocks[0]):
+            choices = list(range(c.types))
+            if ax >= 2 and line[ax - 1].t == line[ax - 2].t:
+                choices.remove(line[ax - 1].t)
+            if ay >= 2 and c.board[ay - 1][ax].t == c.board[ay - 2][ax].t:
+                forbidden = c.board[ay - 1][ax].t
+                if forbidden in choices:
+                    choices.remove(forbidden)
+            line.append(Gem(ax * c.block_w, ay * c.block_h, random.choice(choices)))
+        c.board.append(line)
 
     c.board[0][0].active = True
     en.player.locked = True
@@ -285,8 +337,8 @@ def end_zoom():
 
 def dim():
 
-    dimmer = pg.Surface((c.screen_w, c.screen_h))
-    dimmer.set_alpha(100)
+    dimmer = pg.Surface((c.screen_w, c.screen_h), pg.SRCALPHA)
+    dimmer.fill((0, 0, 0, 100))
     c.screen.blit(dimmer, (0, 0))
 
 
@@ -330,6 +382,8 @@ def main():
         now = pg.time.get_ticks()
 
         for event in pg.event.get():
+            if display.handle_event(event):
+                continue
             if event.type == QUIT:
                 running = False
             if event.type == KEYDOWN:
@@ -355,7 +409,7 @@ def main():
                         if len(hs_module.input_text) < 10:
                             hs_module.input_text += event.unicode
 
-                if en.player.alive and not en.player.locked:
+                if en.player.alive and not en.player.locked and pending_swap is None:
                     if event.key == K_LEFT:
                         en.player.x -= 1
 
@@ -376,8 +430,9 @@ def main():
                     if event.key == K_SPACE:
                         hs_module.new_score = None
                         hs_module.input_text = ""
-                        time_left = en.player.time
                         new_game()
+                        time_left = en.player.time
+                        continue
 
                 if not en.DEBUG:
                     continue
@@ -401,14 +456,15 @@ def main():
                 if event.key == K_d:
                     board_dict(0)
 
-        for row in c.board:
-            for block in row:
-                block.update()
+        if en.player.alive:
+            for row in c.board:
+                for block in row:
+                    block.update()
 
         if en.player.alive and not en.player.locked:
             if time_left > 0:
                 time_left = round(en.player.time - (now - start_time) / 1000)
-            else:
+            elif pending_swap is None:
                 time_left = 0
                 en.player.alive = False
 
@@ -445,23 +501,32 @@ def main():
 
         if s.game_state == s.GameState.ANIMATING:
 
+            if pending_swap is not None:
+                process_player_swap()
+                display.present()
+                c.delta_time = 0.001 * timer.tick(144)
+                continue
+
             if an.process_tgem() == 3 and s.play_state != s.PlayState.GAME_OVER:
                 s.play_state = s.PlayState.MOVING
                 check_board()
                 check_anim_queue()
 
-            if zoom.zoomed and s.play_state == s.PlayState.LOCKED:
+            if (zoom.zoomed and not zoom.zoomers and not an.tgem_list
+                    and en.player.alive
+                    and (s.play_state == s.PlayState.LOCKED or en.player.locked)):
                 s.play_state = s.PlayState.MOVING
-                if en.player.locked:
-                    check_board()
+                if en.player.locked and en.player.alive:
                     start_time = pg.time.get_ticks()
+                    time_left = en.player.time
                     en.player.locked = False
+                    s.game_state = s.GameState.PLAYING
 
             if not zoom.zoomed or len(zoom.zoomers) > 0:
                 dim()
                 zoom.blit_zoomers(c.screen)
 
-        pg.display.flip()
+        display.present()
         c.delta_time = 0.001 * timer.tick(144)
 
 

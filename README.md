@@ -23,3 +23,11 @@ INSTRUCTIONS
 -shS '25
 
 	
+
+Display controls
+----------------
+
+- The window opens at approximately 90% of the desktop size, preserving the original 4:3 aspect ratio.
+- Resize the window freely; black bars preserve the game proportions.
+- F11 toggles desktop fullscreen and restores the previous window size.
+- Escape exits the game.
