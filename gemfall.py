@@ -11,14 +11,31 @@ import zoom_module as zoom
 import hs_module
 import poof_module as poof
 import fader as f
+from display import GameDisplay
 
 timer = pg.time.Clock()
 pg.init()
-c.screen = pg.display.set_mode([c.screen_w, c.screen_h], SHOWN)
+display = GameDisplay((c.screen_w, c.screen_h))
+c.screen = display.canvas
 pg.display.set_caption("GEMFALL")
 icon_image = img.diamond_5
 icon_image.set_colorkey((255, 0, 255))
 pg.display.set_icon(icon_image)
+
+# Scale each original sprite only once, not once per gem per frame.
+_gem_cache = {}
+
+
+def gem_sprite(source):
+    if source not in _gem_cache:
+        scale = c.block_w / source.get_width()
+        if source.get_width() != c.block_w:
+            scale /= 1.05
+            sprite = pg.transform.smoothscale_by(source, scale)
+        else:
+            sprite = source
+        _gem_cache[source] = sprite.convert_alpha()
+    return _gem_cache[source]
 
 start_time = 0
 s.game_state = s.GameState.ANIMATING
@@ -104,11 +121,7 @@ def draw_board(count, delta):
                 pg.draw.rect(c.screen, (30, 30, 30), (block_x, block_y, c.block_w, c.block_h), 3, 3, 3, 3, 3)
                 pg.draw.rect(c.screen, (50, 50, 50), (block_x, block_y, c.block_w, c.block_h), 1, 3, 3, 3, 3)
             else:
-                actual_w = c.board[by][bx].image.get_width()
-                if actual_w is not c.block_w:
-                    scaled = pg.transform.smoothscale_by(c.board[by][bx].image, c.block_w/actual_w/1.05)
-                    c.board[by][bx].image = scaled
-                c.screen.blit(c.board[by][bx].image, (block_x, block_y))
+                c.screen.blit(gem_sprite(c.board[by][bx].image), (block_x, block_y))
 
             if c.board[by][bx].active:
                 pg.draw.rect(c.screen, (count, count, count), (block_x, block_y, c.block_w, c.block_h), 5)
@@ -330,6 +343,8 @@ def main():
         now = pg.time.get_ticks()
 
         for event in pg.event.get():
+            if display.handle_event(event):
+                continue
             if event.type == QUIT:
                 running = False
             if event.type == KEYDOWN:
@@ -461,7 +476,7 @@ def main():
                 dim()
                 zoom.blit_zoomers(c.screen)
 
-        pg.display.flip()
+        display.present()
         c.delta_time = 0.001 * timer.tick(144)
 
 

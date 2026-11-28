@@ -4,8 +4,6 @@ from pygame.locals import *
 
 timer = pg.time.Clock()
 pg.init()
-c.screen = pg.display.set_mode([c.screen_w, c.screen_h], SHOWN)
-pg.display.set_caption("fader")
 
 faders = []
 
@@ -46,6 +44,8 @@ def process_faders():
 
 
 def main():
+    c.screen = pg.display.set_mode([c.screen_w, c.screen_h], SHOWN)
+    pg.display.set_caption("fader")
 
     running = True
     fadein = Fader()
