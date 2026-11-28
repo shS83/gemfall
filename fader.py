@@ -23,8 +23,7 @@ class Fader:
 
     def update(self):
         if self.surface is not None:
-            self.surface.fill(self.color)
-            self.surface.set_alpha(self.alpha)
+            self.surface.fill((*self.color[:3], max(0, min(255, self.alpha))))
             c.screen.blit(self.surface, (0, 0))
         if (self.delta > 0 and self.alpha <= self.a_cap) or (self.delta < 0 and self.alpha >= self.a_cap):
             self.alpha += self.delta

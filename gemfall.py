@@ -327,8 +327,8 @@ def end_zoom():
 
 def dim():
 
-    dimmer = pg.Surface((c.screen_w, c.screen_h))
-    dimmer.set_alpha(100)
+    dimmer = pg.Surface((c.screen_w, c.screen_h), pg.SRCALPHA)
+    dimmer.fill((0, 0, 0, 100))
     c.screen.blit(dimmer, (0, 0))
 
 

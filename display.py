@@ -17,7 +17,7 @@ class GameDisplay:
         self.window_size = fit_size(logical_size, tuple(int(n * .9) for n in desktop))
         self.fullscreen = False
         self.window = pg.display.set_mode(self.window_size, pg.RESIZABLE)
-        self.canvas = pg.Surface(logical_size).convert()
+        self.canvas = pg.Surface(logical_size, 0, 32, (0x00ff0000, 0x0000ff00, 0x000000ff, 0))
         self._scaled = None
 
     def toggle_fullscreen(self):
@@ -50,7 +50,7 @@ class GameDisplay:
             frame = self.canvas
         else:
             if self._scaled is None or self._scaled.get_size() != size:
-                self._scaled = pg.Surface(size, 0, self.canvas)
+                self._scaled = pg.Surface(size, 0, 32, self.canvas.get_masks())
             pg.transform.smoothscale(self.canvas, size, self._scaled)
             frame = self._scaled
         if size != (w, h):
