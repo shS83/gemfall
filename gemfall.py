@@ -288,19 +288,29 @@ def new_game():
     s.play_state = s.PlayState.LOCKED
     s.end_state = s.EndState.NORMAL
 
-    # populate board
+    # Discard all state from the previous round, including unfinished effects.
+    zoom.zoomers.clear()
+    zoom.zoomed = False
+    f.faders.clear()
+    poof.spriteGroup.empty()
+    poof.particles.clear()
+    hs_module.new_score = None
+    hs_module.input_text = ""
 
-    if len(c.board) < 1:
-        for ay in range(0, c.blocks[1]):
-            line = []
-            for ax in range(0, c.blocks[0]):
-                line.append(Gem(int(ax * c.block_w), int(ay * c.block_h), random.randint(0, c.types - 1)))
-            c.board.append(line)
-    else:
-        for line in c.board:
-            for item in line:
-                item.alive = False
-                item.t = 1000 + random.randint(1, 1000)
+    # Populate a fresh board without pre-existing matches.
+    c.board.clear()
+    for ay in range(c.blocks[1]):
+        line = []
+        for ax in range(c.blocks[0]):
+            choices = list(range(c.types))
+            if ax >= 2 and line[ax - 1].t == line[ax - 2].t:
+                choices.remove(line[ax - 1].t)
+            if ay >= 2 and c.board[ay - 1][ax].t == c.board[ay - 2][ax].t:
+                forbidden = c.board[ay - 1][ax].t
+                if forbidden in choices:
+                    choices.remove(forbidden)
+            line.append(Gem(ax * c.block_w, ay * c.block_h, random.choice(choices)))
+        c.board.append(line)
 
     c.board[0][0].active = True
     en.player.locked = True
@@ -420,8 +430,9 @@ def main():
                     if event.key == K_SPACE:
                         hs_module.new_score = None
                         hs_module.input_text = ""
-                        time_left = en.player.time
                         new_game()
+                        time_left = en.player.time
+                        continue
 
                 if not en.DEBUG:
                     continue
@@ -445,9 +456,10 @@ def main():
                 if event.key == K_d:
                     board_dict(0)
 
-        for row in c.board:
-            for block in row:
-                block.update()
+        if en.player.alive:
+            for row in c.board:
+                for block in row:
+                    block.update()
 
         if en.player.alive and not en.player.locked:
             if time_left > 0:
@@ -500,12 +512,15 @@ def main():
                 check_board()
                 check_anim_queue()
 
-            if zoom.zoomed and s.play_state == s.PlayState.LOCKED and not an.tgem_list:
+            if (zoom.zoomed and not zoom.zoomers and not an.tgem_list
+                    and en.player.alive
+                    and (s.play_state == s.PlayState.LOCKED or en.player.locked)):
                 s.play_state = s.PlayState.MOVING
-                if en.player.locked:
-                    check_board()
+                if en.player.locked and en.player.alive:
                     start_time = pg.time.get_ticks()
+                    time_left = en.player.time
                     en.player.locked = False
+                    s.game_state = s.GameState.PLAYING
 
             if not zoom.zoomed or len(zoom.zoomers) > 0:
                 dim()
