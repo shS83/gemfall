@@ -12,6 +12,7 @@ import hs_module
 import poof_module as poof
 import fader as f
 from display import GameDisplay
+from swap_rules import creates_match
 
 timer = pg.time.Clock()
 pg.init()
@@ -38,6 +39,7 @@ def gem_sprite(source):
     return _gem_cache[source]
 
 start_time = 0
+pending_swap = None
 s.game_state = s.GameState.ANIMATING
 s.play_state = s.PlayState.LOCKED
 s.menu_state = s.MenuState.MAIN
@@ -132,11 +134,15 @@ def draw_board(count, delta):
 
 
 def set_move_mode():
+    global pending_swap
+
+    if pending_swap is not None or an.tgem_list:
+        return False
 
     if en.player.move is not False:
         (pmx, pmy) = en.player.move
-        x = en.player.x
-        y = en.player.y
+        x = max(0, min(c.blocks[0] - 1, en.player.x))
+        y = max(0, min(c.blocks[1] - 1, en.player.y))
 
         if (x, y) == en.player.move:
             en.player.moving = False
@@ -146,14 +152,36 @@ def set_move_mode():
             if y - 1 == pmy or y + 1 == pmy or y == pmy:
                 s.play_state = s.PlayState.LOCKED
                 s.game_state = s.GameState.ANIMATING
-                an.tgem_list.append(an.Tgem(spos=(y, x), epos=(pmy, pmx), stype=1))
+                source, target = (y, x), (pmy, pmx)
+                valid = creates_match(combo.clone_with_type(c.board), source, target, c.types)
+                pending_swap = (an.Tgem(spos=source, epos=target, stype=1), valid, False)
                 en.player.move = False
                 en.player.moving = False
                 return False
+        en.player.move = False
         en.player.moving = False
-        return True
+        return False
     else:
         return True
+
+
+def process_player_swap():
+    """Keep the board locked until the forward or reverse swap finishes."""
+    global pending_swap
+    animation, valid, reversing = pending_swap
+    animation.update()
+    if animation.tgem1 is not None or animation.tgem2 is not None:
+        return
+    if not valid and not reversing:
+        pending_swap = (an.Tgem(spos=animation.spos, epos=animation.epos, stype=1),
+                        False, True)
+        return
+    pending_swap = None
+    s.play_state = s.PlayState.MOVING
+    if valid:
+        check_board()
+    if an.tgem_list:
+        s.play_state = s.PlayState.LOCKED
 
 
 def check_for_dead():
@@ -249,8 +277,9 @@ def view_hs_input():
 
 def new_game():
 
-    global start_time
+    global start_time, pending_swap
 
+    pending_swap = None
     hs_module.finished_typing = False
     hs_module.typing_name = False
     start_time = pg.time.get_ticks()
@@ -370,7 +399,7 @@ def main():
                         if len(hs_module.input_text) < 10:
                             hs_module.input_text += event.unicode
 
-                if en.player.alive and not en.player.locked:
+                if en.player.alive and not en.player.locked and pending_swap is None:
                     if event.key == K_LEFT:
                         en.player.x -= 1
 
@@ -423,7 +452,7 @@ def main():
         if en.player.alive and not en.player.locked:
             if time_left > 0:
                 time_left = round(en.player.time - (now - start_time) / 1000)
-            else:
+            elif pending_swap is None:
                 time_left = 0
                 en.player.alive = False
 
@@ -460,12 +489,18 @@ def main():
 
         if s.game_state == s.GameState.ANIMATING:
 
+            if pending_swap is not None:
+                process_player_swap()
+                display.present()
+                c.delta_time = 0.001 * timer.tick(144)
+                continue
+
             if an.process_tgem() == 3 and s.play_state != s.PlayState.GAME_OVER:
                 s.play_state = s.PlayState.MOVING
                 check_board()
                 check_anim_queue()
 
-            if zoom.zoomed and s.play_state == s.PlayState.LOCKED:
+            if zoom.zoomed and s.play_state == s.PlayState.LOCKED and not an.tgem_list:
                 s.play_state = s.PlayState.MOVING
                 if en.player.locked:
                     check_board()
