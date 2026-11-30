@@ -2,8 +2,6 @@
 .idea/
 .venv
 .venv/
-pyproject.toml
 __pycache__
 .py[cod]
-uv.lock
 .run
